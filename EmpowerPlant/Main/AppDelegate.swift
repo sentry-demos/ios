@@ -14,7 +14,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         let enableSwizzling = !ProcessInfo.processInfo.arguments.contains("--disable-swizzling")
 
         SentrySDK.start { options in
-            options.dsn = "https://9b0dbdfd24daad3f475baa5f5adf1302@o87286.ingest.us.sentry.io/4508968167538688"
+            options.dsn = "https://9b0dbdfd24daad3f475baa5f5adf1302@sandbox-mirror.tools.sentry.gg/4508968167538688"
 
             // Local runs set SENTRY_ENVIRONMENT so issues are easy to filter in Sentry.
             if let sentryEnvironment = ProcessInfo.processInfo.environment["SENTRY_ENVIRONMENT"],
