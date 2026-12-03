@@ -29,8 +29,8 @@ final class WebStoreViewController: UIViewController {
         return spinner
     }()
 
-    /// Child of this screen's `ui.load` transaction, spanning the WebView load.
-    private var loadSpan: Span?
+    /// Transaction this screen owns, spanning the WebView load. The web pageload continues it.
+    private var loadTransaction: Span?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -53,12 +53,14 @@ final class WebStoreViewController: UIViewController {
             scope.setTag(value: "web_store", key: "screen")
         }
 
-        // Load here, while this screen's `ui.load` transaction is the active span: the SDK's
-        // `load` swizzle injects that trace, so the web pageload nests under this screen.
-        // Time to full display keeps `ui.load` open (and active) until the page finishes.
+        // The `load` swizzle injects the scope's active span, so bind a transaction this screen
+        // owns right before loading. Don't rely on this screen's `ui.load`: the SDK binds it only
+        // when the scope is free, and right after launch the plant list's `ui.load` still holds it.
         let url = Self.makeURL()
-        loadSpan = SentrySDK.span?.startChild(operation: "ui.webview.load", description: "webview/empower-plant")
-        loadSpan?.setData(value: url.absoluteString, key: "url")
+        let transaction = SentrySDK.startTransaction(
+            name: "webview/empower-plant", operation: "ui.webview.load", bindToScope: true)
+        transaction.setData(value: url.absoluteString, key: "url")
+        loadTransaction = transaction
         SentrySDK.logger.info(
             "Loading web store",
             attributes: [
@@ -92,9 +94,13 @@ final class WebStoreViewController: UIViewController {
     }
 
     /// Ends the load once. Later navigations inside the page no-op.
+    ///
+    /// `didFinish` means the page's HTML has loaded. The React app fetches /products and renders
+    /// the list after that, which the web pageload shows. Time to full display ends here too, so
+    /// it marks the page shell, not the product list.
     private func finishLoad(status: SentrySpanStatus, error: Error? = nil) {
-        guard let span = loadSpan else { return }
-        loadSpan = nil
+        guard let span = loadTransaction else { return }
+        loadTransaction = nil
         spinner.stopAnimating()
         if let error {
             span.setData(value: error.localizedDescription, key: "error")

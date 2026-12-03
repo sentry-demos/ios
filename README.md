@@ -92,14 +92,13 @@ The app deploys to iOS 15. Build with Xcode 26.3: the app uses iOS 26 SDK calls,
 5. **Web store** opens from the `globe` button next to Other issues (accessibility id `web-store`). It loads the Empower Plant React store (`https://empower-plant.com/products`) in a `WKWebView`. `options.webViewTracing` (Cocoa 9.35.0) writes the app's trace into the page as `sentry-trace` and `baggage` `<meta>` tags, so one trace runs from the app through the web page to the backend:
 
    ```
-   ui.load – WebStoreViewController            (ios)
-   ├─ ui.webview.load – webview/empower-plant
+   ui.webview.load – webview/empower-plant     (ios)
    └─ pageload – /products                     (Empower React project)
       └─ http.client – GET flask…/products
          └─ http.server …                      (Flask)
    ```
 
-   Time to full display keeps `ui.load` open until the page finishes, so the page loads under that transaction. The option needs swizzling, so `--disable-swizzling` turns it off.
+   The screen starts the `ui.webview.load` transaction and binds it to the scope right before the load, so the page always nests under it, even when the plant list's `ui.load` is still open after launch. The transaction and time to full display end when the page's HTML loads. The React app fetches the products after that, inside the web pageload. The option needs swizzling, so `--disable-swizzling` turns it off.
 
 ## Logs
 
