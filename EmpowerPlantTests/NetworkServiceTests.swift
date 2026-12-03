@@ -3,6 +3,46 @@ import XCTest
 @testable import EmpowerPlant
 
 final class NetworkServiceTests: XCTestCase {
+    func testPerformReturnsInvalidResponseForNonHTTPResponse() {
+        let session = MockNetworkSession()
+        session.response = URLResponse(
+            url: URL(string: "https://example.com/products")!,
+            mimeType: nil,
+            expectedContentLength: 0,
+            textEncodingName: nil
+        )
+        let service = NetworkService(session: session)
+        let expectation = expectation(description: "request completes")
+
+        service.perform(request: URLRequest(url: URL(string: "https://example.com/products")!)) { result in
+            guard case .failure(.invalidResponse) = result else {
+                return XCTFail("Expected an invalid response error")
+            }
+            expectation.fulfill()
+        }
+
+        wait(for: [expectation], timeout: 1)
+    }
+
+    func testPerformReturnsEmptyDataWhenBodyIsMissing() {
+        let session = MockNetworkSession()
+        session.response = HTTPURLResponse(
+            url: URL(string: "https://example.com/products")!,
+            statusCode: 204,
+            httpVersion: nil,
+            headerFields: nil
+        )
+        let service = NetworkService(session: session)
+        let expectation = expectation(description: "request completes")
+
+        service.perform(request: URLRequest(url: URL(string: "https://example.com/products")!)) { result in
+            XCTAssertEqual(try? result.get(), Data())
+            expectation.fulfill()
+        }
+
+        wait(for: [expectation], timeout: 1)
+    }
+
     func testPerformReturnsHTTPStatusErrorForServerError() {
         let session = MockNetworkSession()
         session.response = HTTPURLResponse(
