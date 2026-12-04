@@ -7,4 +7,5 @@ enum Dependencies {
         apiService: apiService,
         serializationService: serializationService
     )
+    static let checkoutService = CheckoutService(apiService: apiService)
 }

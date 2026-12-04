@@ -12,4 +12,13 @@ enum ProductsServiceError: Error, LocalizedError {
             return error.localizedDescription
         }
     }
+
+    var httpStatusCode: Int? {
+        switch self {
+        case .api(let error):
+            return error.httpStatusCode
+        case .decoding:
+            return nil
+        }
+    }
 }

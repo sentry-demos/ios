@@ -2,15 +2,25 @@ import Darwin
 import SentrySwift
 import UIKit
 
-enum PurchaseError: Error, LocalizedError {
-    case insufficientInventory
+/// The flagship checkout error. Flask's `/checkout` answers 500 when inventory validation fails.
+/// Sentry titles the issue from the debug description and code,
+/// "CheckoutError: 500 - Internal Server Error (Code: 500)", like the React demos' 500.
+enum CheckoutError: Error, CustomNSError {
+    case internalServerError
 
-    var errorDescription: String? {
-        "Insufficient inventory available"
+    static let errorDomain = "CheckoutError"
+
+    var errorCode: Int { 500 }
+
+    var errorUserInfo: [String: Any] {
+        let message = "500 - Internal Server Error"
+        return [NSDebugDescriptionErrorKey: message, NSLocalizedDescriptionKey: message]
     }
 }
 
 class CartViewController: UIViewController, UITableViewDelegate, UITableViewDataSource {
+
+    var checkoutService: CheckoutServicing = Dependencies.checkoutService
 
     let tableView: UITableView = {
         let table = UITableView()
@@ -205,9 +215,9 @@ class CartViewController: UIViewController, UITableViewDelegate, UITableViewData
         checkoutSpan.setData(value: "checkout", key: "shop.action")
         checkoutSpan.setData(value: itemCount, key: "cart.item_count")
         checkoutSpan.setData(value: total, key: "cart.total")
-        checkoutSpan.setData(value: "https://flask.empower-plant.com/checkout", key: "endpoint")
+        let endpoint = APIService.checkoutURL.absoluteString
+        checkoutSpan.setData(value: endpoint, key: "endpoint")
         checkoutSpan.setTag(value: "checkout", key: "shop.action")
-        let logger = SentrySDK.logger
         let cartItems = ShoppingCart.instance.items
         let plantTitles = cartItems.compactMap(\.title).joined(separator: ", ")
         let plantIds = cartItems.compactMap(\.productId).joined(separator: ", ")
@@ -226,7 +236,7 @@ class CartViewController: UIViewController, UITableViewDelegate, UITableViewData
             crumb.setData(value: price, key: "plant_price")
         }
         SentrySDK.addBreadcrumb(crumb)
-        logger.info(
+        SentrySDK.logger.info(
             "Purchase initiated",
             attributes: [
                 "cartTotal": ShoppingCart.instance.total,
@@ -235,103 +245,79 @@ class CartViewController: UIViewController, UITableViewDelegate, UITableViewData
         recordCheckoutMetrics()
         processCart(on: checkoutSpan)
 
-        let url = URL(string: "https://flask.empower-plant.com/checkout")!
-
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        ShopSession.applyRequestHeaders(to: &request)
-
-        let bodyData = try? JSONSerialization.data(
-            withJSONObject: setJson(),
-            options: []
-        )
-        if bodyData == nil {
-            SentrySDK.logger.warn(
-                "Checkout request body could not be encoded",
-                attributes: [
-                    "endpoint": "https://flask.empower-plant.com/checkout"
-                ])
-        }
-        request.httpBody = bodyData
-
-        let task = URLSession.shared.dataTask(with: request) { _, response, error in
+        // Runs on the URLSession queue, like the old dataTask callback, so it must stay nonisolated.
+        checkoutService.purchase(cart: setJson()) { @Sendable result in
             var outcome: SentrySpanStatus = .ok
             defer {
                 checkoutSpan.finish(status: outcome)
             }
 
-            let logger = SentrySDK.logger
             // Add file I/O operation during checkout for Sentry File I/O Tracking demonstration
-            self.performCheckoutFileIO()
+            Self.performCheckoutFileIO()
 
-            // This handler is responsible for Flagship Error
-            if let httpResponse = response as? HTTPURLResponse {
-                if (httpResponse.statusCode) == 500 {
-                    outcome = .internalError
-                    let delivery = checkoutSpan.startChild(operation: "delivery.workflow", description: "Start delivery")
-                    delivery.setData(value: 500, key: "http.status_code")
-                    delivery.setData(value: ShoppingCart.instance.total, key: "cart.total")
-                    delivery.setData(value: ShoppingCart.instance.items.count, key: "cart.item_count")
-                    delivery.setData(value: "insufficient_inventory", key: "failure")
-                    delivery.finish(status: .internalError)
-                    logger.error(
-                        "Purchase failed with server error",
-                        attributes: [
-                            "statusCode": 500,
-                            "errorType": "insufficient_inventory",
-                            "cartTotal": ShoppingCart.instance.total,
-                            "itemCount": ShoppingCart.instance.items.count,
-                            "endpoint": "https://flask.empower-plant.com/checkout",
-                        ])
-                    SentrySDK.capture(error: PurchaseError.insufficientInventory) { scope in
-                        scope.setTag(value: "checkout", key: "shop.action")
-                        scope.setContext(
-                            value: [
-                                "cart_total": ShoppingCart.instance.total,
-                                "item_count": ShoppingCart.instance.items.count,
-                                "status_code": 500,
-                                "endpoint": "https://flask.empower-plant.com/checkout",
-                                "failure": "insufficient_inventory",
-                            ],
-                            key: "checkout"
-                        )
-                    }
-                    Task { @MainActor in
-                        ErrorToastManager.shared.showErrorToastWithFeedback(
-                            message: "Purchase failed: Insufficient inventory available (HTTP 500)"
-                        )
-                    }
-                    if let onFailure {
-                        Task { @MainActor in
-                            onFailure()
-                        }
-                    }
-                } else if (httpResponse.statusCode) == 200 {
-                    logger.info(
-                        "Purchase completed successfully",
-                        attributes: [
-                            "statusCode": 200,
-                            "cartTotal": ShoppingCart.instance.total,
-                        ])
-                } else {
-                    outcome = .internalError
-                    logger.warn(
+            switch result {
+            case .success:
+                SentrySDK.logger.info(
+                    "Purchase completed successfully",
+                    attributes: [
+                        "cartTotal": ShoppingCart.instance.total
+                    ])
+            case .failure(let error) where error.httpStatusCode == 500:
+                // Flagship error: capture on the service callback, before the main-thread hop,
+                // so the stack trace shows CheckoutService → APIService → NetworkService.
+                outcome = .internalError
+                let delivery = checkoutSpan.startChild(operation: "delivery.workflow", description: "Start delivery")
+                delivery.setData(value: 500, key: "http.status_code")
+                delivery.setData(value: ShoppingCart.instance.total, key: "cart.total")
+                delivery.setData(value: ShoppingCart.instance.items.count, key: "cart.item_count")
+                delivery.setData(value: "insufficient_inventory", key: "failure")
+                delivery.finish(status: .internalError)
+                SentrySDK.logger.error(
+                    "Purchase failed with server error",
+                    attributes: [
+                        "statusCode": 500,
+                        "errorType": "insufficient_inventory",
+                        "cartTotal": ShoppingCart.instance.total,
+                        "itemCount": ShoppingCart.instance.items.count,
+                        "endpoint": endpoint,
+                    ])
+                SentrySDK.capture(error: CheckoutError.internalServerError) { scope in
+                    scope.setTag(value: "checkout", key: "shop.action")
+                    scope.setContext(
+                        value: [
+                            "cart_total": ShoppingCart.instance.total,
+                            "item_count": ShoppingCart.instance.items.count,
+                            "status_code": 500,
+                            "endpoint": endpoint,
+                            "failure": "insufficient_inventory",
+                        ],
+                        key: "checkout"
+                    )
+                }
+                Task { @MainActor in
+                    ErrorToastManager.shared.showErrorToastWithFeedback(
+                        message: "Purchase failed: Insufficient inventory available (HTTP 500)"
+                    )
+                    onFailure?()
+                }
+            case .failure(let error):
+                outcome = .internalError
+                if let statusCode = error.httpStatusCode {
+                    SentrySDK.logger.warn(
                         "Purchase completed with unexpected status",
                         attributes: [
-                            "statusCode": httpResponse.statusCode
+                            "statusCode": statusCode
+                        ])
+                } else {
+                    SentrySDK.logger.error(
+                        "Checkout request got no HTTP response",
+                        attributes: [
+                            "endpoint": endpoint,
+                            "error": error.localizedDescription,
                         ])
                 }
-            } else {
-                SentrySDK.logger.error(
-                    "Checkout request got no HTTP response",
-                    attributes: [
-                        "endpoint": "https://flask.empower-plant.com/checkout",
-                        "error": error?.localizedDescription ?? "no response",
-                    ])
             }
         }
-
-        task.resume()
     }
 
     /// Slow cart work on the checkout trace. Stays under the 2s hang threshold.
@@ -388,7 +374,7 @@ class CartViewController: UIViewController, UITableViewDelegate, UITableViewData
     }
 
     // Perform file I/O operations during checkout for Sentry File I/O Tracking demonstration
-    private func performCheckoutFileIO() {
+    private nonisolated static func performCheckoutFileIO() {
         // Create temporary file to demonstrate file I/O tracking
         let tempDir = FileManager.default.temporaryDirectory
         let checkoutLogFile = tempDir.appendingPathComponent("checkout_log_\(UUID().uuidString).txt")
