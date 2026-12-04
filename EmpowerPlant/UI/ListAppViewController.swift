@@ -147,37 +147,23 @@ final class ListAppViewController: UIViewController, UITableViewDataSource, UITa
                 "reason": reason,
                 "errorType": "\(failure)",
             ])
-        switch failure {
-        case .catalogRequestFailed:
-            SentrySDK.capture(error: DemoFailure.catalogRequestFailed) { [weak self] scope in
-                self?.attachDemoContext(to: scope, action: "Error", reason: reason)
-            }
-        case .checkoutReservationFailed:
-            SentrySDK.capture(error: DemoFailure.checkoutReservationFailed) { [weak self] scope in
-                self?.attachDemoContext(to: scope, action: "Error", reason: reason)
-            }
-        case .paymentAuthorizationFailed:
-            SentrySDK.capture(error: DemoFailure.paymentAuthorizationFailed) { [weak self] scope in
-                self?.attachDemoContext(to: scope, action: "Error", reason: reason)
-            }
+        SentrySDK.capture(error: failure) { [weak self] scope in
+            self?.attachDemoContext(to: scope, action: "Error", reason: reason)
         }
         ErrorToastManager.shared.showErrorToast(message: reason)
     }
 
+    /// Captured, not raised, so the app keeps running for the next TDA tap.
     private func captureNSException() {
-        let reason = "Checkout failed: the order total could not be confirmed before payment"
-        let exception = NSException(
-            name: NSExceptionName("CheckoutFlowException"),
-            reason: reason,
-            userInfo: nil
-        )
+        let reason = "*** -[__NSArrayM objectAtIndex:]: index 5 beyond bounds [0 .. 2]"
+        let exception = NSException(name: .rangeException, reason: reason, userInfo: nil)
         SentrySDK.logger.warn(
             "Capturing an NSException",
             attributes: [
                 "screen": "actions",
                 "action": "NSException",
                 "reason": reason,
-                "errorType": "CheckoutFlowException",
+                "errorType": exception.name.rawValue,
             ])
         SentrySDK.capture(exception: exception) { [weak self] scope in
             scope.setLevel(.fatal)
@@ -186,7 +172,7 @@ final class ListAppViewController: UIViewController, UITableViewDataSource, UITa
     }
 
     private func captureFatalError() {
-        let reason = "Checkout crashed: the payment session was missing"
+        let reason = "Settings crashed: the preferences store was missing"
         SentrySDK.configureScope { [weak self] scope in
             self?.attachDemoContext(to: scope, action: "Fatal Error", reason: reason)
         }
