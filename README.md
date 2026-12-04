@@ -139,7 +139,7 @@ xcodebuild -downloadPlatform iOS
 EmpowerPlant/
 ├── Main/AppDelegate.swift     # Sentry configuration and the demo DSN
 ├── Main/Dependencies.swift    # Shared service instances
-├── Services/                  # Network → API → Products services for Flask requests
+├── Services/                  # Network → API → Products and Checkout services for Flask requests
 ├── UI/                        # Catalog, cart, checkout, Other issues
 ├── Helpers/                   # Shop telemetry helpers
 ├── Logic/                     # Shopping cart

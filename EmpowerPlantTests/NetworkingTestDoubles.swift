@@ -29,8 +29,29 @@ final class MockNetworkSession: NetworkSession {
 
 final class MockAPIService: APIServiceProtocol {
     var productsResult: Result<Data, APIServiceError> = .success(Data())
+    var checkoutResult: Result<Void, APIServiceError> = .success(())
+    private(set) var checkoutCarts: [[String: Any]] = []
 
     func fetchProducts(completion: @escaping (Result<Data, APIServiceError>) -> Void) {
         completion(productsResult)
+    }
+
+    func checkout(cart: [String: Any], completion: @escaping (Result<Void, APIServiceError>) -> Void) {
+        checkoutCarts.append(cart)
+        completion(checkoutResult)
+    }
+}
+
+final class MockCheckoutService: CheckoutServicing {
+    var result: Result<Void, CheckoutServiceError> = .success(())
+    private(set) var purchasedCarts: [[String: Any]] = []
+
+    /// Calls back on a background queue, like the real URLSession callback.
+    func purchase(cart: [String: Any], completion: @escaping (Result<Void, CheckoutServiceError>) -> Void) {
+        purchasedCarts.append(cart)
+        let result = result
+        DispatchQueue.global().async {
+            completion(result)
+        }
     }
 }

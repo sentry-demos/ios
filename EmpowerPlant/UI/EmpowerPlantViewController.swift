@@ -298,7 +298,7 @@ class EmpowerPlantViewController: UIViewController {
                 // Capture on the service callback, before the main-thread hop, so the stack trace
                 // shows ProductsService → APIService → NetworkService.
                 SentrySDK.capture(error: error)
-                let statusCode = Self.httpStatusCode(of: error)
+                let statusCode = error.httpStatusCode
                 Task { @MainActor in
                     if let statusCode {
                         httpSpan.setData(value: statusCode, key: "http.status_code")
@@ -317,13 +317,6 @@ class EmpowerPlantViewController: UIViewController {
                 }
             }
         }
-    }
-
-    private nonisolated static func httpStatusCode(of error: ProductsServiceError) -> Int? {
-        if case .api(.network(.httpStatus(let statusCode))) = error {
-            return statusCode
-        }
-        return nil
     }
 
     private func finishCatalogDecode(productsResponse: [ProductDTO], durationMs: Int, catalogSpan: Span) {
