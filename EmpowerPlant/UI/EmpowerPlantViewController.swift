@@ -18,7 +18,8 @@ class EmpowerPlantViewController: UIViewController {
     private var catalogSpan: Span?
     private let cartButton = CartBadgeButton()
     private var cartUpdates: Task<Void, Never>?
-    private static let productsEndpoint = "https://flask.empower-plant.com/products"
+    var productsService: ProductsServicing = Dependencies.productsService
+    private static let productsEndpoint = APIService.productsURL.absoluteString
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -267,40 +268,41 @@ class EmpowerPlantViewController: UIViewController {
 
     private func fetchProducts(catalogSpan: Span) {
         let startTime = Date()
-        let url = URL(string: Self.productsEndpoint)!
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        ShopSession.applyRequestHeaders(to: &request)
+        let endpoint = Self.productsEndpoint
         let httpSpan = catalogSpan.startChild(operation: "http.client", description: "GET /products")
-        httpSpan.setData(value: url.absoluteString, key: "url")
+        httpSpan.setData(value: endpoint, key: "url")
 
-        let task = URLSession.shared.dataTask(with: request) { data, response, error in
+        // Runs on the URLSession queue, like the old dataTask callback, so it must stay nonisolated.
+        productsService.fetchProducts { @Sendable result in
             let durationMs = Int(Date().timeIntervalSince(startTime) * 1000)
-            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
-            let decoded = data.flatMap { try? JSONDecoder().decode([CatalogProduct].self, from: $0) }
-            SentrySDK.logger.debug(
-                "Products response received",
-                attributes: [
-                    "endpoint": url.absoluteString,
-                    "statusCode": statusCode,
-                    "responseBytes": data?.count ?? 0,
-                    "decoded": decoded != nil,
-                ])
-            let failureMessage = error?.localizedDescription ?? "Invalid response from server when fetching products"
-            let fetchError = error
+            httpSpan.setData(value: durationMs, key: "duration_ms")
 
-            Task { @MainActor in
-                httpSpan.setData(value: statusCode, key: "http.status_code")
-                httpSpan.setData(value: durationMs, key: "duration_ms")
-
-                if let productsResponse = decoded {
+            switch result {
+            case .success(let productsResponse):
+                SentrySDK.logger.debug(
+                    "Products response received",
+                    attributes: [
+                        "endpoint": endpoint,
+                        "productCount": productsResponse.count,
+                        "durationMs": durationMs,
+                    ])
+                Task { @MainActor in
                     httpSpan.finish()
                     self.finishCatalogDecode(
                         productsResponse: productsResponse,
                         durationMs: durationMs,
                         catalogSpan: catalogSpan
                     )
-                } else {
+                }
+            case .failure(let error):
+                // Capture on the service callback, before the main-thread hop, so the stack trace
+                // shows ProductsService → APIService → NetworkService.
+                SentrySDK.capture(error: error)
+                let statusCode = error.httpStatusCode
+                Task { @MainActor in
+                    if let statusCode {
+                        httpSpan.setData(value: statusCode, key: "http.status_code")
+                    }
                     httpSpan.finish(status: .internalError)
                     catalogSpan.finish(status: .internalError)
                     self.catalogSpan = nil
@@ -308,20 +310,16 @@ class EmpowerPlantViewController: UIViewController {
                         "Failed to fetch products from server",
                         attributes: [
                             "durationMs": durationMs,
-                            "statusCode": statusCode,
-                            "error": failureMessage,
+                            "statusCode": statusCode ?? 0,
+                            "error": error.localizedDescription,
                         ])
-                    if let fetchError {
-                        SentrySDK.capture(error: fetchError)
-                    }
                     SentrySDK.reportFullyDisplayed()
                 }
             }
         }
-        task.resume()
     }
 
-    private func finishCatalogDecode(productsResponse: [CatalogProduct], durationMs: Int, catalogSpan: Span) {
+    private func finishCatalogDecode(productsResponse: [ProductDTO], durationMs: Int, catalogSpan: Span) {
         let decodeSpan = catalogSpan.startChild(operation: "catalog.decode", description: "Decode plant catalog")
         decodeSpan.setData(value: productsResponse.count, key: "product.count")
         decodeSpan.setData(value: durationMs, key: "http.duration_ms")
@@ -451,16 +449,6 @@ class EmpowerPlantViewController: UIViewController {
             self.tableView.reloadData()
         }
     }
-}
-
-private struct CatalogProduct: Decodable {
-    let id: Int
-    let title: String
-    let description: String
-    let descriptionfull: String
-    let img: String
-    let imgcropped: String
-    let price: Int
 }
 
 extension EmpowerPlantViewController: UITableViewDataSource {
