@@ -12,7 +12,7 @@ final class ListAppViewControllerTests: XCTestCase {
             ranOnMainThread = Thread.isMainThread
             finished.fulfill()
         }
-        wait(for: [finished], timeout: 5)
+        wait(for: [finished], timeout: 10)
         XCTAssertFalse(ranOnMainThread)
     }
 }

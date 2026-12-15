@@ -290,14 +290,14 @@ final class ListAppViewController: UIViewController, UITableViewDataSource, UITa
 
     /// A real permission failure that does not abort the process.
     /// The read runs on `workQueue` so the row tap never blocks the main thread.
-    /// `completion` runs on `workQueue` after the read and any capture finish.
+    /// `completion` runs on `workQueue` right after the read, before the error is reported,
+    /// so callers don't wait on the SDK's screenshot and view-hierarchy capture.
     func permissions(completion: (() -> Void)? = nil) {
         let protected = URL(fileURLWithPath: "/var/root/sentry-demo-permission")
         workQueue.async {
-            defer { completion?() }
-            do {
-                _ = try Data(contentsOf: protected)
-            } catch {
+            let result = Result { try Data(contentsOf: protected) }
+            completion?()
+            if case .failure(let error) = result {
                 let nsError = error as NSError
                 SentrySDK.logger.warn(
                     "Capturing a file permission error",
