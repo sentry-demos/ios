@@ -290,9 +290,11 @@ final class ListAppViewController: UIViewController, UITableViewDataSource, UITa
 
     /// A real permission failure that does not abort the process.
     /// The read runs on `workQueue` so the row tap never blocks the main thread.
-    private func permissions() {
+    /// `completion` runs on `workQueue` after the read and any capture finish.
+    func permissions(completion: (() -> Void)? = nil) {
         let protected = URL(fileURLWithPath: "/var/root/sentry-demo-permission")
         workQueue.async {
+            defer { completion?() }
             do {
                 _ = try Data(contentsOf: protected)
             } catch {
