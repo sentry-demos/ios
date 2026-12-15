@@ -289,22 +289,28 @@ final class ListAppViewController: UIViewController, UITableViewDataSource, UITa
     }
 
     /// A real permission failure that does not abort the process.
-    private func permissions() {
+    /// The read runs on `workQueue` so the row tap never blocks the main thread.
+    /// `completion` runs on `workQueue` right after the read, before the error is reported,
+    /// so callers don't wait on the SDK's screenshot and view-hierarchy capture.
+    func permissions(completion: (() -> Void)? = nil) {
         let protected = URL(fileURLWithPath: "/var/root/sentry-demo-permission")
-        do {
-            _ = try Data(contentsOf: protected)
-        } catch {
-            let nsError = error as NSError
-            SentrySDK.logger.warn(
-                "Capturing a file permission error",
-                attributes: [
-                    "screen": "actions",
-                    "action": "Permissions (!)",
-                    "reason": error.localizedDescription,
-                    "errorDomain": nsError.domain,
-                    "errorCode": nsError.code,
-                ])
-            SentrySDK.capture(error: error)
+        workQueue.async {
+            let result = Result { try Data(contentsOf: protected) }
+            completion?()
+            if case .failure(let error) = result {
+                let nsError = error as NSError
+                SentrySDK.logger.warn(
+                    "Capturing a file permission error",
+                    attributes: [
+                        "screen": "actions",
+                        "action": "Permissions (!)",
+                        "reason": error.localizedDescription,
+                        "errorDomain": nsError.domain,
+                        "errorCode": nsError.code,
+                        "path": protected.path,
+                    ])
+                SentrySDK.capture(error: error)
+            }
         }
     }
 
