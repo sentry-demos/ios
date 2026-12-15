@@ -2,11 +2,19 @@ import Darwin
 import SentrySwift
 import UIKit
 
-enum PurchaseError: Error, LocalizedError {
-    case insufficientInventory
+/// The flagship checkout error. Flask's `/checkout` answers 500 when inventory validation fails.
+/// Sentry titles the issue from the domain, debug description and code,
+/// "CheckoutError: 500 - Internal Server Error (Code: 500)", like the React demos' 500.
+enum CheckoutError: Error, CustomNSError {
+    case internalServerError
 
-    var errorDescription: String? {
-        "Insufficient inventory available"
+    static let errorDomain = "CheckoutError"
+
+    var errorCode: Int { 500 }
+
+    var errorUserInfo: [String: Any] {
+        let message = "500 - Internal Server Error"
+        return [NSDebugDescriptionErrorKey: message, NSLocalizedDescriptionKey: message]
     }
 }
 
@@ -283,7 +291,7 @@ class CartViewController: UIViewController, UITableViewDelegate, UITableViewData
                             "itemCount": ShoppingCart.instance.items.count,
                             "endpoint": "https://flask.empower-plant.com/checkout",
                         ])
-                    SentrySDK.capture(error: PurchaseError.insufficientInventory) { scope in
+                    SentrySDK.capture(error: CheckoutError.internalServerError) { scope in
                         scope.setTag(value: "checkout", key: "shop.action")
                         scope.setContext(
                             value: [

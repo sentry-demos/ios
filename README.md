@@ -71,7 +71,7 @@ The app deploys to iOS 15. Build with Xcode 26.3: the app uses iOS 26 SDK calls,
    - Launch opens the plant list (**Empower Plants**). It loads `GET https://flask.empower-plant.com/products` as it opens. Time to full display ends once that request finishes and the table shows the plants, or once it fails.
    - Each row has **Add to Cart**. Empower’s checkout TDA test taps that button on launch. Do not hide it behind product detail. Product detail also has Add to Cart, plus Water and Repot.
    - The cart icon with the red count badge is on the trailing side of the plant list. The cart lists only plants with a quantity greater than zero. **Checkout** is the trailing button on the cart.
-   - Checkout prefills the contact fields. **Apply** fails the promo code. **Place your order** posts to `https://flask.empower-plant.com/checkout` with `validate_inventory` and fails with an inventory error. That error shows a feedback button.
+   - Checkout prefills the contact fields. **Apply** fails the promo code. **Place your order** posts to `https://flask.empower-plant.com/checkout` with `validate_inventory` and Flask answers 500 because the inventory check fails. The app reports it as `CheckoutError: 500 - Internal Server Error` and shows a feedback button.
    - The system back chevron is how you leave a screen.
 
 4. **Other issues** is the old Actions menu. It opens from the `ellipsis` button on the leading side of the plant list's navigation bar, with accessibility id `more`. The list rows are:
